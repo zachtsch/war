@@ -22,6 +22,8 @@ const ranks: Card["rank"][] = [
 
 const suits: Card["suit"][] = ["C", "D", "H", "S"];
 
+type GameSize = 6 | 52;
+
 function createDeck(): Card[] {
   return suits.flatMap((suit) => ranks.map((rank) => ({ rank, suit })));
 }
@@ -43,6 +45,7 @@ function cardValue(card: Card): number {
 
 type Game = {
   id: string;
+  size: GameSize;
   player: Card[];
   computer: Card[];
   playerCard: Card | null;
@@ -54,13 +57,14 @@ type Game = {
   message: string;
 };
 
-function createGame(): Game {
-  const deck = shuffle(createDeck());
+function createGame(size: GameSize): Game {
+  const deck = shuffle(createDeck()).slice(0, size);
 
   return {
     id: crypto.randomUUID(),
-    player: deck.slice(0, 26),
-    computer: deck.slice(26),
+    size,
+    player: deck.slice(0, size / 2),
+    computer: deck.slice(size / 2),
     playerCard: null,
     computerCard: null,
     pot: [],
@@ -78,13 +82,11 @@ function playRound(game: Game): Game {
   const computer = [...game.computer];
   const pot = [...game.pot];
 
-  const required = game.war ? 4 : 1;
-
-  if (player.length < required || computer.length < required) {
+  if (player.length === 0 || computer.length === 0) {
     const result =
-      player.length < required && computer.length < required
+      player.length === 0 && computer.length === 0
         ? "draw"
-        : player.length < required
+        : player.length === 0
           ? "loss"
           : "win";
 
@@ -101,9 +103,13 @@ function playRound(game: Game): Game {
     };
   }
 
+  // Place up to three cards face down during war.
+  // Both players must have a card left to reveal.
   if (game.war) {
-    pot.push(...player.splice(0, 3));
-    pot.push(...computer.splice(0, 3));
+    const faceDownCount = Math.min(3, player.length - 1, computer.length - 1);
+
+    pot.push(...player.splice(0, faceDownCount));
+    pot.push(...computer.splice(0, faceDownCount));
   }
 
   const p = player.shift()!;
@@ -154,7 +160,8 @@ function playRound(game: Game): Game {
 }
 
 function War({ session }: { session: Session }) {
-  const [game, setGame] = useState<Game>(createGame);
+  const [game, setGame] = useState<Game | null>(null);
+
   const [stats, setStats] = useState<Stats>({
     plays: 0,
     wins: 0,
@@ -165,11 +172,13 @@ function War({ session }: { session: Session }) {
   const [saved, setSaved] = useState(false);
   const [retry, setRetry] = useState(0);
 
-  const gameRef = useRef(game);
+  const gameRef = useRef<Game | null>(null);
+
   const user = session.user;
 
-  function newGame() {
-    const next = createGame();
+  function newGame(size: GameSize) {
+    const next = createGame(size);
+
     gameRef.current = next;
     setGame(next);
     setAutoPlay(false);
@@ -178,7 +187,10 @@ function War({ session }: { session: Session }) {
   }
 
   function nextRound() {
+    if (gameRef.current === null) return;
+
     const next = playRound(gameRef.current);
+
     gameRef.current = next;
     setGame(next);
   }
@@ -192,16 +204,16 @@ function War({ session }: { session: Session }) {
 
   // Automatically play a round every 150 milliseconds.
   useEffect(() => {
-    if (!autoPlay || game.result !== null) return;
+    if (!autoPlay || !game || game.result !== null) return;
 
     const id = setInterval(nextRound, 150);
 
     return () => clearInterval(id);
-  }, [autoPlay, game.result]);
+  }, [autoPlay, game?.result, game?.id]);
 
   // Record the result when the game ends.
   useEffect(() => {
-    if (game.result === null) return;
+    if (!game || game.result === null) return;
 
     let active = true;
 
@@ -221,7 +233,7 @@ function War({ session }: { session: Session }) {
     return () => {
       active = false;
     };
-  }, [game.result, game.id, game.round, user.id, retry]);
+  }, [game?.result, game?.id, game?.round, user.id, retry]);
 
   const username =
     user.user_metadata.user_name ??
@@ -235,6 +247,8 @@ function War({ session }: { session: Session }) {
     rank: "A",
     suit: "S",
   };
+
+  const saving = game !== null && game.result !== null && !saved;
 
   return (
     <main
@@ -267,7 +281,7 @@ function War({ session }: { session: Session }) {
         <strong>{username}</strong>
 
         <button
-          disabled={game.result !== null && !saved}
+          disabled={saving}
           onClick={async () => {
             const { error } = await supabase.auth.signOut();
             if (error) setError(error.message);
@@ -285,67 +299,87 @@ function War({ session }: { session: Session }) {
 
       <hr style={{ width: "100%" }} />
 
-      <div>Round: {game.round}</div>
+      <h2>New Game</h2>
 
-      <div
-        style={{
-          display: "flex",
-          gap: 60,
-          textAlign: "center",
-        }}
-      >
-        <div>
-          <h2>Player</h2>
-          <p>Cards: {game.player.length}</p>
-
-          <CardImage
-            card={game.playerCard ?? faceDown}
-            isFaceDown={game.playerCard === null}
-            width={150}
-          />
-        </div>
-
-        <div>
-          <h2>Computer</h2>
-          <p>Cards: {game.computer.length}</p>
-
-          <CardImage
-            card={game.computerCard ?? faceDown}
-            isFaceDown={game.computerCard === null}
-            width={150}
-          />
-        </div>
-      </div>
-
-      <h2>{game.message}</h2>
-
-      <div>Cards at stake: {game.pot.length}</div>
-
-      <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={newGame} disabled={game.result !== null && !saved}>
-          New Game
+      <div style={{ display: "flex", gap: 15 }}>
+        <button onClick={() => newGame(6)} disabled={saving}>
+          Short Game (6 Cards)
         </button>
 
-        <button onClick={nextRound} disabled={game.result !== null || autoPlay}>
-          {game.war ? "Go to War!" : "Play Round"}
-        </button>
-
-        <button
-          onClick={() => setAutoPlay((a) => !a)}
-          disabled={game.result !== null}
-        >
-          {autoPlay && game.result === null ? "Stop" : "Auto Play"}
+        <button onClick={() => newGame(52)} disabled={saving}>
+          Long Game (52 Cards)
         </button>
       </div>
 
-      {game.result !== null && (
-        <p>{saved ? "Result saved!" : "Result not yet saved"}</p>
+      {game && (
+        <>
+          <hr style={{ width: "100%" }} />
+
+          <h2>{game.size === 6 ? "Short Game" : "Long Game"}</h2>
+
+          <div>Round: {game.round}</div>
+
+          <div
+            style={{
+              display: "flex",
+              gap: 60,
+              textAlign: "center",
+            }}
+          >
+            <div>
+              <h2>Player</h2>
+              <p>Cards: {game.player.length}</p>
+
+              <CardImage
+                card={game.playerCard ?? faceDown}
+                isFaceDown={game.playerCard === null}
+                width={150}
+              />
+            </div>
+
+            <div>
+              <h2>Computer</h2>
+              <p>Cards: {game.computer.length}</p>
+
+              <CardImage
+                card={game.computerCard ?? faceDown}
+                isFaceDown={game.computerCard === null}
+                width={150}
+              />
+            </div>
+          </div>
+
+          <h2>{game.message}</h2>
+
+          <div>Cards at stake: {game.pot.length}</div>
+
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              onClick={nextRound}
+              disabled={game.result !== null || autoPlay}
+            >
+              {game.war ? "Go to War!" : "Play Round"}
+            </button>
+
+            <button
+              onClick={() => setAutoPlay((a) => !a)}
+              disabled={game.result !== null}
+            >
+              {autoPlay && game.result === null ? "Stop" : "Auto Play"}
+            </button>
+          </div>
+
+          {game.result !== null && (
+            <p>{saved ? "Result saved!" : "Result not yet saved"}</p>
+          )}
+        </>
       )}
 
       {error && (
         <div style={{ color: "red" }}>
           <p>{error}</p>
-          {game.result !== null && !saved && (
+
+          {saving && (
             <button onClick={() => setRetry((r) => r + 1)}>Retry Save</button>
           )}
         </div>
@@ -385,6 +419,7 @@ function App() {
     return (
       <main style={{ textAlign: "center", padding: 40 }}>
         <h1>War</h1>
+
         <p>Sign in to play and track your statistics.</p>
 
         <button onClick={login}>Sign in with GitHub</button>

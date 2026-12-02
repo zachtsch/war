@@ -65,5 +65,5 @@ export function CardImage({
     ? "Face-down playing card"
     : `${rankNames[card.rank]} of ${suitNames[card.suit]}`;
 
-  return <img {...props} src={src} alt={alt} />;
+  return <img {...props} src={src} alt={alt} title={alt} />;
 }

@@ -59,8 +59,8 @@ function createGame(): Game {
 
   return {
     id: crypto.randomUUID(),
-    player: deck.slice(0, 3),
-    computer: deck.slice(3, 6),
+    player: deck.slice(0, 26),
+    computer: deck.slice(26),
     playerCard: null,
     computerCard: null,
     pot: [],
